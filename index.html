@@ -41,6 +41,14 @@
       width: 100%;
     }
     #controls button { margin-top: 4px; }
+    #controls .hint { font-size: 0.85rem; color: #333; margin: 0 0 4px; }
+    #loadStatus {
+      display: none;
+      font-size: 0.9rem;
+      font-weight: bold;
+      color: #00008B;
+      margin-top: 4px;
+    }
 
     /* Leyenda principal */
     .legend {
@@ -131,7 +139,9 @@
       <option value="san_lorenzo">San Lorenzo</option>
       <option value="sargento_cabral">Sargento Cabral</option>
     </select>
+    <p class="hint">Elija un departamento. Los más grandes tardan unos segundos en cargar.</p>
     <button id="locateBtn">Mi ubicación</button>
+    <div id="loadStatus"></div>
   </div>
 
   <div class="legend">
@@ -162,16 +172,29 @@
       attribution: '© OpenStreetMap'
     }).addTo(map);
 
+    // Departamento que se carga al abrir el visor (el más liviano).
+    // Se puede pedir otro desde el link: ?depto=san_lorenzo
+    const DEPTO_INICIAL = 'general_belgrano';
+    const select = document.getElementById('deptSelect');
+    const estado = document.getElementById('loadStatus');
     let layer;
+    let pedidoActual = 0;
 
-    document.getElementById('deptSelect').addEventListener('change', e => {
-      const depto = e.target.value;
+    function cargarDepto(depto) {
       if (!depto) return;
-      if (layer) map.removeLayer(layer);
+      const pedido = ++pedidoActual;
+      estado.textContent = 'Cargando capa, puede tardar unos segundos...';
+      estado.style.display = 'block';
 
       fetch(`departamentos/${depto}.geojson`)
-        .then(r => r.json())
+        .then(r => {
+          if (!r.ok) throw new Error('HTTP ' + r.status);
+          return r.json();
+        })
         .then(geo => {
+          // Si mientras tanto se eligió otro departamento, se descarta este
+          if (pedido !== pedidoActual) return;
+          if (layer) map.removeLayer(layer);
           layer = L.geoJson(geo, {
             style: f => ({
               fillColor: getColor(f.properties.R_HID_1),
@@ -185,9 +208,21 @@
             }
           }).addTo(map);
           map.fitBounds(layer.getBounds());
+          estado.style.display = 'none';
         })
-        .catch(() => alert('No se pudo cargar el archivo del departamento'));
-    });
+        .catch(() => {
+          if (pedido !== pedidoActual) return;
+          estado.textContent = 'No se pudo cargar el departamento. Pruebe de nuevo.';
+        });
+    }
+
+    select.addEventListener('change', e => cargarDepto(e.target.value));
+
+    const deptoLink = new URLSearchParams(window.location.search).get('depto');
+    const existe = Array.from(select.options).some(o => o.value && o.value === deptoLink);
+    const inicial = existe ? deptoLink : DEPTO_INICIAL;
+    select.value = inicial;
+    cargarDepto(inicial);
 
     document.getElementById('locateBtn').addEventListener('click', () => {
       if (!navigator.geolocation) return alert('Geolocalización no soportada');
